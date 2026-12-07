@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+client/dist/
+dist-apk/
+android/app/src/main/assets/public/
+android/build/
+android/app/build/
+android/.gradle/
+android/local.properties
+
+# Local runtime data & personal notes
+data/
+PROGRESS.md
+
+# Keystores, signing secrets & environment files
+*.keystore
+*.jks
+*.p12
+*.idsig
+.env
+.env.*
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

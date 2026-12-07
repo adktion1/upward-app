@@ -1,0 +1,41 @@
+{
+  "name": "日进有功 Upward — 每日上进与专注反馈",
+  "short_name": "日进有功",
+  "description": "只要做正确的事就有即时正向反馈！支持电脑、安卓与手环通知联动的一键打卡与专注计时应用。",
+  "start_url": "/?source=pwa",
+  "display": "standalone",
+  "background_color": "#0b1120",
+  "theme_color": "#0b1120",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "极速一键打卡",
+      "short_name": "一键打卡",
+      "description": "打开并立即完成今日上进打卡",
+      "url": "/?tab=checkin&source=android",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "立即开始专注",
+      "short_name": "专注计时",
+      "description": "马上开启 25 分钟深度番茄钟",
+      "url": "/?tab=focus&autostart=1&source=android",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    },
+    {
+      "name": "手环/穿戴模式",
+      "short_name": "穿戴视图",
+      "description": "高对比度极简穿戴表盘打卡模式",
+      "url": "/band",
+      "icons": [{ "src": "/icon.svg", "sizes": "any" }]
+    }
+  ]
+}
