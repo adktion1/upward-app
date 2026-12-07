@@ -41,10 +41,10 @@ interface Props {
 type SubTab = 'chat' | 'memory' | 'settings';
 
 const QUICK_PROMPTS = [
-  '查岗吧，看看我今天状态怎么样',
-  '我有点累了，想摸鱼，聊两句',
-  '帮我规划接下来 1 小时该干嘛',
-  '帮我复盘今天，顺便记下我的目标',
+  '快来夸夸老大今天表现怎么样呀',
+  '老大有点累了想摸鱼，快哄哄我',
+  '帮老大规划一下接下来 1 小时干嘛',
+  '帮老大复盘今天，顺便记下我的目标',
 ];
 
 function formatClock(iso: string): string {
@@ -697,7 +697,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（毒舌 × 温柔）</span>
+              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（甜美小跟班 × 满级夸夸）</span>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -725,7 +725,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                   style={{ marginTop: 4 }}
                   value={cfg.userCallName}
                   onChange={(e) => setCfg({ ...cfg, userCallName: e.target.value })}
-                  placeholder="留空则自然叫“你”"
+                  placeholder="留空则默认叫“老大”"
                 />
               </label>
             </div>
