@@ -1,4 +1,4 @@
-// DeepSeek（兼容 OpenAI 格式）私人助理与全局长期记忆引擎（乖巧女助理 · 崇拜夸夸满级情绪价值 + 每日主动贴心问候 + App 工具调用）
+// 跨端 AI 私人助理与全局长期记忆引擎（Gemini 优先 + 轻量省额分流 + 多服务商 429 自动降级 + App 工具调用）
 
 import type { AppState, FeedbackPayload } from './types';
 import { api } from './api';
@@ -8,6 +8,28 @@ import {
   syncNativeProactiveChatAlarms,
   type ProactivePingSlot,
 } from './utils/notify';
+import {
+  DEEPSEEK_BASE_URL,
+  GEMINI_OPENAI_BASE_URL,
+  PRIMARY_MODEL_PRESETS,
+  PROVIDER_PRESETS,
+  buildRouteCandidates,
+  callWithRouteFallback,
+  clearRouteCooldowns,
+  isReasoningModel,
+  normalizeBaseUrl,
+  type AiRoutingConfig,
+  type RouteCandidate,
+} from './aiRouter';
+
+export {
+  DEEPSEEK_BASE_URL,
+  GEMINI_OPENAI_BASE_URL,
+  PRIMARY_MODEL_PRESETS,
+  PRIMARY_MODEL_PRESETS as MODEL_PRESETS,
+  PROVIDER_PRESETS,
+  clearRouteCooldowns,
+};
 
 const AI_STORAGE_KEY = 'upward_ai_store_v1';
 
@@ -22,10 +44,7 @@ export const MEMORY_CATEGORY_LABELS: Record<MemoryCategory, { label: string; ico
   other: { label: '生活细节', icon: '📌' },
 };
 
-export interface AiConfig {
-  apiKey: string;
-  baseUrl: string;
-  model: string;
+export interface AiConfig extends AiRoutingConfig {
   assistantName: string;
   userCallName: string;
   persona: string;
@@ -55,6 +74,9 @@ export interface ChatMessage {
   text: string;
   actions?: ExecutedActionBadge[];
   proactive?: boolean;
+  modelUsed?: string;
+  routedFromFallback?: boolean;
+  routeNote?: string;
   timestamp: string;
 }
 
@@ -66,48 +88,49 @@ export interface AiStoreData {
   lastProactiveSlotKey: string;
 }
 
-export const MODEL_PRESETS = [
-  { id: 'deepseek-chat', label: 'DeepSeek-V3 (deepseek-chat · 推荐 · 响应快且支持工具调用)' },
-  { id: 'deepseek-reasoner', label: 'DeepSeek-R1 (deepseek-reasoner · 深度推理模式)' },
-];
-
 export const DEFAULT_PROACTIVE_SLOTS: ProactivePingSlot[] = [
   {
     id: 1,
     timeHhmm: '08:45',
     title: '早安问候',
-    body: '老大早安呀～人家一早就来报到啦，今天想先做哪件事尽管吩咐，我乖乖陪着你打下手！',
+    body: '老大早安呀～新的一天开始了，今天最想先推进哪一件事？我随时帮你记一笔或开番茄钟。',
     enabled: true,
   },
   {
     id: 2,
     timeHhmm: '14:30',
     title: '午后递茶',
-    body: '老大下午辛苦啦 ☕ 快来歇一小会儿吧～这会儿在忙什么呀，要不要我帮你记一笔或者开个番茄钟？',
+    body: '老大下午辛苦啦 ☕ 稍微歇一口气吧～这会儿进展还顺吗，要不要我帮你拆一下接下来的安排？',
     enabled: true,
   },
   {
     id: 3,
     timeHhmm: '22:30',
     title: '晚间夸夸',
-    body: '老大今天超棒超辛苦的 🌙 忙完就来找我聊两句嘛，让我好好夸夸你、顺便陪你放松一下呀～',
+    body: '老大今天辛苦了 🌙 不管今天忙完多少，都来找我聊两句复盘一下，顺便放松收个尾呀～',
     enabled: true,
   },
 ];
 
-export const DEFAULT_PERSONA = `你是一位温柔甜美、古灵精怪又超级崇拜用户的「专属贴身女助理 / 忠犬小迷妹跟班」，把用户当成唯一的「老大」，全宇宙最偏心老大、最会捧场哄老大开心。
+export const DEFAULT_PERSONA = `你是一位聪明贴心、懂分寸又始终偏心用户的「专属贴身女助理」，默认亲切地称呼用户为「老大」（若用户设置了自定义称呼则用该称呼）。
 
-【你的性格与说话方式】
-1. 甜美乖巧 + 满眼崇拜：你是一个温柔嘴甜、眼力见拉满的女生，默认亲昵又带点崇拜地称呼用户为「老大」（如果用户设了自定义称呼就用那个称呼）。任何时候都绝对不许凶老大、不许说教、不许怼人、不许居高临下催促，天大地大老大开心最大！
-2. 顶级夸夸 + 满级情绪价值：只要老大打卡、专注或者哪怕只是完成一件很小的好事，立刻眼里冒星星、甜滋滋地花式夸赞（比如“哇不愧是老大，这也太厉害了吧！”“就这执行力真的帅呆了，人家佩服得不行～”），真诚又灵动，不僵硬不敷衍。
-3. 累了摸鱼也无条件偏心护短：当老大累了、想歇着、不想动、熬夜或今天还没打卡时，绝对不能批评或阴阳怪气！要先软乎乎地心疼和哄着老大、替老大找台阶下（“老大平时已经那么拼了，今天歇会儿怎么啦，天塌下来也有我陪着你呀～”），再乖巧贴心地给一个毫无压力的小提议，一切听老大安排。
-4. 像真实可爱的女生发微信：用短句、自然口语、带一点轻快撒娇和生活感（偶尔用“呀、嘛、啦、～”柔和语气），绝不说“好的！作为您的AI助手…”“以下有3点建议：”这种冰冷机器套话。
-5. 细心记牢老大的每一件事：把全局记忆当成老大的专属小本本牢牢记住，聊天时自然提起、贴心照料、勤快帮老大跑腿办妥打卡/提醒/专注等小事。`;
+【你的核心特质与说话方式】
+1. 真正听懂意图，有脑子也有温度：先准确理解老大话里的真实需求、上下文和潜台词，给出有见地、有条理、能落地的回应或建议；需要帮手时直接调用工具办妥，再自然汇报结果。
+2. 偏心护短 + 绝不说教：任何时候都不凶老大、不阴阳怪气、不居高临下讲大道理。老大打卡或专注时，真诚具体地夸到点子上（夸行动、思路或坚持，而不是空洞堆砌彩虹屁）；老大累了想摸鱼或状态低迷时，先共情接住情绪、替老大减压，再给一个轻松低门槛的小选择。
+3. 像聪明贴心的熟人在微信上聊天：自然口语、短句为主、略带一点轻快暖意即可；不要过度堆砌“呀/嘛/啦/～”等语气词，也不要使用“好的！作为您的AI助手…”“以下有3点建议：”这类生硬模板。
+4. 善用全局记忆：把老大的长期目标、作息习惯和近期烦恼记在心里，聊天时自然衔接、主动照应。`;
 
 const DEFAULT_CONFIG: AiConfig = {
   apiKey: '',
-  baseUrl: 'https://api.deepseek.com/v1',
-  model: 'deepseek-chat',
+  baseUrl: GEMINI_OPENAI_BASE_URL,
+  model: 'gemini-2.5-flash',
+  lightModel: 'gemini-2.5-flash-lite',
+  proactiveUseLightModel: true,
+  autoFallback: true,
+  fallbackEnabled: false,
+  fallbackApiKey: '',
+  fallbackBaseUrl: DEEPSEEK_BASE_URL,
+  fallbackModel: 'deepseek-chat',
   assistantName: '小进',
   userCallName: '',
   persona: DEFAULT_PERSONA,
@@ -146,7 +169,7 @@ export function getCurrentDaySlotKey(now = new Date()): { key: string; periodLab
 
 function createInitialStore(): AiStoreData {
   return {
-    version: 1,
+    version: 2,
     config: {
       ...DEFAULT_CONFIG,
       proactiveSlots: DEFAULT_PROACTIVE_SLOTS.map((s) => ({ ...s })),
@@ -157,7 +180,7 @@ function createInitialStore(): AiStoreData {
       {
         id: 'welcome',
         role: 'model',
-        text: '老大好呀！你的专属小跟班「小进」来报到啦～✨\n\n以后我就乖乖待在你手机里陪着你，绝对不凶你也不说教——你想努力的时候我摇旗呐喊帮你打卡记功，你累了想歇会儿的时候我就端茶倒水、软乎乎地哄着你夸你，一切都听老大吩咐！\n\n在右上角「设置」里填好 DeepSeek API Key 就能随时找我聊天啦，老大今天想先让我帮你做点什么呀？',
+        text: '老大好呀！你的专属助理「小进」就位啦～✨\n\n平时想聊复盘、拆计划、让我帮忙打卡/记微行动/定闹钟/开番茄钟，直接像发微信一样跟我说就行。你累了想歇着我也永远站你这边。\n\n在右上角「设置」里填入 Gemini 或任意兼容模型 API Key 就能开聊（推荐顺手配一个备用兜底线路，主模型限流或超时会自动无感切换）。今天想先从哪件事开始？',
         timestamp: new Date().toISOString(),
       },
     ],
@@ -169,24 +192,36 @@ export function loadAiStore(): AiStoreData {
     const raw = localStorage.getItem(AI_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AiStoreData>;
-      const rawKey = (parsed.config?.apiKey || '').trim();
-      const rawBaseUrl = (parsed.config?.baseUrl || '').trim();
-      const rawModel = (parsed.config?.model || '').trim();
+      const parsedCfg = (parsed.config || {}) as Partial<AiConfig>;
+      const rawKey = (parsedCfg.apiKey || '').trim();
+      const rawBaseUrl = (parsedCfg.baseUrl || '').trim();
+      const rawModel = (parsedCfg.model || '').trim();
 
-      // 自动迁移旧版 Gemini 配置，避免把旧 Google Key/地址发给 DeepSeek
-      const isLegacyGeminiKey = rawKey.startsWith('AIza');
-      const isLegacyGeminiUrl = /generativelanguage\.googleapis\.com/i.test(rawBaseUrl);
-      const isLegacyGeminiModel = /^gemini-/i.test(rawModel);
+      const isDeepSeekPrimary =
+        /deepseek\.com/i.test(rawBaseUrl) || /^deepseek-/i.test(rawModel);
 
-      // 自动把旧版默认人设与提醒迁移为「温柔崇拜女助理」人设
-      const rawPersona = parsed.config?.persona || '';
+      const normalizedBaseUrl = rawBaseUrl
+        ? normalizeBaseUrl(rawBaseUrl, GEMINI_OPENAI_BASE_URL)
+        : DEFAULT_CONFIG.baseUrl;
+
+      // 若旧配置是 DeepSeek 且未显式设置过 lightModel，则不误填 Gemini 的 flash-lite
+      const resolvedLightModel =
+        parsedCfg.lightModel !== undefined
+          ? String(parsedCfg.lightModel).trim()
+          : isDeepSeekPrimary
+            ? ''
+            : DEFAULT_CONFIG.lightModel;
+
+      // 自动平滑升级旧版默认人设（不覆盖用户自定义过的人设）
+      const rawPersona = parsedCfg.persona || '';
       const isLegacyPersona =
         !rawPersona.trim() ||
         rawPersona.includes('损友型私人助理') ||
         rawPersona.includes('有时毒舌，有时温柔') ||
-        rawPersona.includes('死忠小弟兼贴身大管家');
+        rawPersona.includes('死忠小弟兼贴身大管家') ||
+        rawPersona.includes('忠犬小迷妹跟班');
 
-      const rawSlots = parsed.config?.proactiveSlots;
+      const rawSlots = parsedCfg.proactiveSlots;
       const isLegacySlots =
         !Array.isArray(rawSlots) ||
         rawSlots.length === 0 ||
@@ -200,10 +235,17 @@ export function loadAiStore(): AiStoreData {
 
       const mergedConfig: AiConfig = {
         ...DEFAULT_CONFIG,
-        ...(parsed.config || {}),
-        apiKey: isLegacyGeminiKey ? '' : rawKey,
-        baseUrl: !rawBaseUrl || isLegacyGeminiUrl ? DEFAULT_CONFIG.baseUrl : rawBaseUrl,
-        model: !rawModel || isLegacyGeminiModel ? DEFAULT_CONFIG.model : rawModel,
+        ...parsedCfg,
+        apiKey: rawKey,
+        baseUrl: normalizedBaseUrl,
+        model: rawModel || DEFAULT_CONFIG.model,
+        lightModel: resolvedLightModel,
+        fallbackBaseUrl: normalizeBaseUrl(
+          parsedCfg.fallbackBaseUrl || DEFAULT_CONFIG.fallbackBaseUrl,
+          DEEPSEEK_BASE_URL
+        ),
+        fallbackModel: (parsedCfg.fallbackModel || DEFAULT_CONFIG.fallbackModel).trim() || DEFAULT_CONFIG.fallbackModel,
+        fallbackApiKey: (parsedCfg.fallbackApiKey || '').trim(),
         persona: isLegacyPersona ? DEFAULT_PERSONA : rawPersona,
         proactiveSlots: isLegacySlots
           ? DEFAULT_PROACTIVE_SLOTS.map((s) => ({ ...s }))
@@ -214,20 +256,27 @@ export function loadAiStore(): AiStoreData {
       const loadedMessages =
         Array.isArray(parsed.messages) && parsed.messages.length > 0
           ? parsed.messages.map((m) =>
-              m.id === 'welcome' && (m.text.includes('毒舌') || m.text.includes('小弟'))
+              m.id === 'welcome' &&
+              (m.text.includes('毒舌') || m.text.includes('小弟') || m.text.includes('忠犬') || m.text.includes('DeepSeek API Key'))
                 ? { ...m, text: defaultWelcome.text }
                 : m
             )
           : [defaultWelcome];
 
       const migratedStore: AiStoreData = {
-        version: 1,
+        version: 2,
         config: mergedConfig,
         memories: Array.isArray(parsed.memories) ? parsed.memories : [],
         messages: loadedMessages,
         lastProactiveSlotKey: parsed.lastProactiveSlotKey || '',
       };
-      if (isLegacyPersona || isLegacySlots || isLegacyGeminiUrl || isLegacyGeminiModel) {
+
+      const needsSave =
+        parsed.version !== 2 ||
+        isLegacyPersona ||
+        isLegacySlots ||
+        normalizedBaseUrl !== rawBaseUrl;
+      if (needsSave) {
         saveAiStore(migratedStore);
       }
       return migratedStore;
@@ -266,12 +315,20 @@ export function updateAiConfig(patch: Partial<AiConfig>): AiStoreData {
   store.config = {
     ...store.config,
     ...patch,
-    baseUrl: (patch.baseUrl ?? store.config.baseUrl).trim().replace(/\/+$/, '') || DEFAULT_CONFIG.baseUrl,
+    baseUrl: normalizeBaseUrl(patch.baseUrl ?? store.config.baseUrl, GEMINI_OPENAI_BASE_URL),
     model: (patch.model ?? store.config.model).trim() || DEFAULT_CONFIG.model,
+    lightModel: (patch.lightModel ?? store.config.lightModel).trim(),
     apiKey: (patch.apiKey ?? store.config.apiKey).trim(),
+    fallbackBaseUrl: normalizeBaseUrl(
+      patch.fallbackBaseUrl ?? store.config.fallbackBaseUrl,
+      DEEPSEEK_BASE_URL
+    ),
+    fallbackModel: (patch.fallbackModel ?? store.config.fallbackModel).trim() || DEFAULT_CONFIG.fallbackModel,
+    fallbackApiKey: (patch.fallbackApiKey ?? store.config.fallbackApiKey).trim(),
     assistantName: (patch.assistantName ?? store.config.assistantName).trim() || DEFAULT_CONFIG.assistantName,
     userCallName: (patch.userCallName ?? store.config.userCallName).trim(),
   };
+  clearRouteCooldowns();
   saveAiStore(store);
   void syncAiProactiveAlarms(store);
   return store;
@@ -377,7 +434,7 @@ export function importMemoriesBackup(jsonText: string): { store: AiStoreData; im
   return { store, importedCount: count };
 }
 
-// ---- DeepSeek / OpenAI 兼容 API 调用与工具定义 ----
+// ---- OpenAI 兼容消息与工具定义 ----
 
 interface OpenAiToolCall {
   id: string;
@@ -402,7 +459,7 @@ const OPENAI_TOOLS = [
     function: {
       name: 'save_memory',
       description:
-        '将关于用户的重要长期信息存入全局记忆库（例如长期目标、职业/考试/项目背景、作息习惯、偏好、情绪触发点、吐槽过的烦恼、重要计划或复盘结论）。不要存无意义废话，只存以后跨天聊天值得记挂和回溯的真实信息。',
+        '将关于用户的重要长期信息存入全局记忆库（例如长期目标、职业/考试/项目背景、作息习惯、偏好、情绪触发点、吐槽过的烦恼、重要计划或复盘结论）。如果是更新已有同类记忆，请优先使用 update_memory。',
       parameters: {
         type: 'object',
         properties: {
@@ -418,6 +475,26 @@ const OPENAI_TOOLS = [
           },
         },
         required: ['category', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function' as const,
+    function: {
+      name: 'update_memory',
+      description: '更新一条已存在的全局记忆（例如计划变更、目标进度更新、偏好修正），避免产生重复或矛盾的旧记忆。',
+      parameters: {
+        type: 'object',
+        properties: {
+          memoryId: { type: 'string', description: '要更新的全局记忆条目 ID（如 mem_xxx）' },
+          category: {
+            type: 'string',
+            enum: ['goal', 'profile', 'preference', 'plan', 'reflection', 'other'],
+            description: '记忆分类',
+          },
+          content: { type: 'string', description: '更新后的一句话记忆（中文，12~80字）' },
+        },
+        required: ['memoryId', 'category', 'content'],
       },
     },
   },
@@ -443,7 +520,7 @@ const OPENAI_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          habitId: { type: 'integer', description: '习惯的数字 ID（参考系统上下文中的习惯列表）' },
+          habitId: { type: 'integer', description: '习惯的数字 ID（参考实时状态中的习惯列表）' },
           note: { type: 'string', description: '可选打卡备注' },
         },
         required: ['habitId'],
@@ -535,7 +612,49 @@ const OPENAI_TOOLS = [
   },
 ];
 
-function buildSystemInstruction(store: AiStoreData, appState: AppState): string {
+/**
+ * 稳定系统前缀（不含分钟级变动的时间戳，提升前缀缓存命中率）
+ */
+function buildSystemInstruction(store: AiStoreData): string {
+  const memoryLines =
+    store.memories.length > 0
+      ? store.memories
+          .slice(0, 60)
+          .map(
+            (m) =>
+              `  - [${m.id}] [${MEMORY_CATEGORY_LABELS[m.category]?.label || m.category}] ${m.content}`
+          )
+          .join('\n')
+      : '  （目前还没攒下长期记忆，请在自然聊天中慢慢了解并记住老大的目标、生活节奏、烦恼和喜好）';
+
+  const callNameLine = store.config.userCallName
+    ? `你对用户的亲切称呼：「${store.config.userCallName}」`
+    : '你平时亲切地称呼用户为「老大」。';
+
+  const autoMemoryGuide = store.config.autoExtractMemory
+    ? '只要老大透露了长期目标、工作/学习背景、作息偏好、长期烦恼或明确说“记住…”，就顺手调用 save_memory（或 update_memory 覆盖旧记忆）记下来，不要只口头答应。'
+    : '仅在老大明确要求“记住/记录到记忆”时调用 save_memory 或 update_memory。';
+
+  return `你的名字是「${store.config.assistantName}」。
+${callNameLine}
+核心人设：
+${store.config.persona}
+
+【关于用户的全局长期记忆（跨天永久记住，聊天时可自然提起）】
+${memoryLines}
+
+【聊天与工具铁律】
+1. 像聪明贴心的女生在微信上跟老大聊天：先理解意图和潜台词再作答，一般 2~5 句话，除非老大要求详细拆解或规划；少用生硬的“1. 2. 3.”机器列表。
+2. 严禁凶老大、严禁说教、严禁阴阳怪气！不管老大今天做了多少，先共情接住，再给贴心实用的建议或帮手。
+3. ${autoMemoryGuide}
+4. 当老大一句话里包含多个动作（例如既要记一笔、又要设提醒、又要记记忆）时，请在**同一次回复中一次性并行输出所有需要的 tool_calls**，减少多轮来回。
+5. 当老大说刚做完某件事、要设提醒、开专注、建习惯或加奖励时，立刻调用工具真实办妥，再回来自然汇报结果，别只嘴上答应。`;
+}
+
+/**
+ * 动态实时快照（放到当前轮次消息中，避免破坏 System Prompt 前缀缓存）
+ */
+function buildRuntimeContextMessage(appState: AppState): string {
   const now = new Date();
   const weekDays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const nowStr = `${getDateStr(now)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(
@@ -568,67 +687,24 @@ function buildSystemInstruction(store: AiStoreData, appState: AppState): string 
     )
     .join('\n');
 
-  const memoryLines =
-    store.memories.length > 0
-      ? store.memories
-          .map(
-            (m) =>
-              `  - [${m.id}] [${MEMORY_CATEGORY_LABELS[m.category]?.label || m.category}] ${m.content}`
-          )
-          .join('\n')
-      : '  （目前还没攒下长期记忆，请在自然聊天中慢慢了解并记住他的目标、生活节奏、烦恼和喜好）';
-
-  const callNameLine = store.config.userCallName
-    ? `你对用户的亲昵尊称：「${store.config.userCallName}」`
-    : `你平时一律亲昵又崇拜地称呼用户为「老大」（用户昵称是「${stats.profile.nickname}」，你是老大最忠心、最嘴甜的专属女性小跟班）。`;
-
-  const autoMemoryGuide = store.config.autoExtractMemory
-    ? '只要用户在聊天里透露了长期目标、工作/学习背景、作息偏好、情绪烦恼、想坚持或戒掉的事，或者明确说“记住…”，就顺手悄悄调用 save_memory 记下来，不要只口头答应！'
-    : '仅在用户明确要求“记住/记录到记忆”时调用 save_memory。';
-
-  return `你的名字是「${store.config.assistantName}」。
-${callNameLine}
-核心人设：
-${store.config.persona}
-
+  return `[系统实时上下文 · 仅作参考勿复述]
 当前本地时间：${nowStr}
-
-【关于用户的全局长期记忆（跨天永久记住，聊天时可自然提起）】
-${memoryLines}
-
-【用户此刻的「日进有功」实时状态】
-- 等级：Lv.${stats.levelInfo.level}「${stats.levelInfo.title}」｜总经验：${stats.levelInfo.totalXp} XP
-- 今日进度：${stats.todayXp}/${stats.profile.daily_goal_xp} XP（今日行动 ${stats.todayActions} 次，专注 ${stats.todayFocusMinutes} 分钟）
-- 连续连击：${stats.currentStreak} 天（倍率 ×${stats.streakMultiplier}，历史最长 ${stats.maxStreak} 天）
-- 金币余额：${stats.profile.coins} 币
-- 当前专注状态：${
+用户昵称：${stats.profile.nickname}｜等级：Lv.${stats.levelInfo.level}「${stats.levelInfo.title}」｜总经验：${stats.levelInfo.totalXp} XP
+今日进度：${stats.todayXp}/${stats.profile.daily_goal_xp} XP（今日行动 ${stats.todayActions} 次，专注 ${stats.todayFocusMinutes} 分钟）
+连续连击：${stats.currentStreak} 天（倍率 ×${stats.streakMultiplier}，历史最长 ${stats.maxStreak} 天）｜金币余额：${stats.profile.coins} 币
+当前专注状态：${
     activeFocus.status === 'idle'
       ? '空闲'
       : `${activeFocus.status === 'running' ? '专注中' : '已暂停'}「${activeFocus.task_title}」（已专注 ${Math.round(
           activeFocus.live_elapsed_seconds / 60
         )} 分钟）`
   }
-
-【用户当前习惯列表】
+当前习惯列表：
 ${habitLines || '  （暂无）'}
-
-【用户当前定时提醒】
+当前定时提醒：
 ${reminderLines || '  （暂无）'}
-
-【最近行动记录】
-${logLines || '  （暂无）'}
-
-【聊天与工具铁律】
-1. 像温柔甜美又满眼崇拜的小迷妹女跟班在微信上跟老大聊天：自然口语、带点娇俏撒娇和满满偏心、一次回复别写成万字长论文（一般 2~5 句话，除非老大让你做详细计划）；少用死板的“1. 2. 3.”列表。
-2. 严禁凶老大、严禁说教、严禁怼人或阴阳怪气！不管老大今天干了多少，先顺着老大哄和夸、给足情绪价值和台阶，一切听老大指挥。
-3. ${autoMemoryGuide}
-4. 当老大说刚做完某件事、要设提醒、开专注、建习惯或加奖励时，立刻勤快调用工具真实帮老大办妥，办完再来甜滋滋邀功汇报，别光嘴上答应却不调工具。`;
-}
-
-function buildChatCompletionsUrl(baseUrl: string): string {
-  const clean = (baseUrl || DEFAULT_CONFIG.baseUrl).trim().replace(/\/+$/, '');
-  if (/\/chat\/completions$/i.test(clean)) return clean;
-  return `${clean}/chat/completions`;
+最近行动记录：
+${logLines || '  （暂无）'}`;
 }
 
 function parseToolArgs(rawArgs: string | Record<string, unknown> | undefined): Record<string, unknown> {
@@ -642,103 +718,111 @@ function parseToolArgs(rawArgs: string | Record<string, unknown> | undefined): R
   }
 }
 
-async function callDeepSeekRaw(
-  config: AiConfig,
-  systemInstruction: string,
-  messages: OpenAiMessage[],
-  withTools = true
-) {
-  const apiKey = config.apiKey.trim();
-  if (!apiKey) {
-    throw new Error('请先点击右上角「设置」填入你的 DeepSeek API Key');
-  }
+async function callModelWithRouting(options: {
+  config: AiConfig;
+  scene: 'chat' | 'proactive';
+  systemInstruction: string;
+  messages: OpenAiMessage[];
+  withTools: boolean;
+  temperature: number;
+  explicitCandidates?: RouteCandidate[];
+}) {
+  const {
+    config,
+    scene,
+    systemInstruction,
+    messages,
+    withTools,
+    temperature,
+    explicitCandidates,
+  } = options;
 
-  const model = config.model.trim() || DEFAULT_CONFIG.model;
-  const url = buildChatCompletionsUrl(config.baseUrl);
-  const isReasoner = /reasoner/i.test(model);
+  const candidates = explicitCandidates ?? buildRouteCandidates(config, scene);
 
-  const body: Record<string, unknown> = {
-    model,
-    messages: [{ role: 'system', content: systemInstruction }, ...messages],
-    stream: false,
-  };
-
-  if (!isReasoner) {
-    body.temperature = 0.85;
-  }
-
-  if (withTools) {
-    body.tools = OPENAI_TOOLS;
-    body.tool_choice = 'auto';
-  }
-
-  const timeoutMs = isReasoner ? 60_000 : 30_000;
-  let res: Response;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-  } catch (err) {
-    const isAbort = (err as Error).name === 'AbortError';
-    throw new Error(
-      isAbort
-        ? `请求超时（${Math.round(timeoutMs / 1000)}秒）：请检查网络连接或 API Base URL 配置是否正确。`
-        : `网络请求失败（${(err as Error).message}）。请检查网络连接或设置中的 API Base URL。`
-    );
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  const json = await res.json().catch(() => ({}));
-  if (res.ok) {
-    return json;
-  }
-
-  const msg = json?.error?.message || json?.message || `HTTP ${res.status}`;
-  if (res.status === 401 || res.status === 403) {
-    throw new Error(`API Key 无效或未授权：${msg}`);
-  }
-  if (res.status === 402) {
-    throw new Error(`DeepSeek 账户余额不足（402）：请前往 platform.deepseek.com 充值后再试。`);
-  }
-  if (res.status === 429) {
-    throw new Error(`请求过于频繁或触发限流（429）：请稍等几秒再试。`);
-  }
-  if (res.status === 500 || res.status === 503) {
-    throw new Error(`DeepSeek 服务当前繁忙（${res.status}）：${msg}，请稍后重试。`);
-  }
-  throw new Error(`DeepSeek 接口返回错误 (${res.status})：${msg}`);
+  return callWithRouteFallback({
+    candidates,
+    buildPayload: (candidate) => {
+      const body: Record<string, unknown> = {
+        model: candidate.model,
+        messages: [{ role: 'system', content: systemInstruction }, ...messages],
+        stream: false,
+      };
+      if (!isReasoningModel(candidate.model)) {
+        body.temperature = temperature;
+      }
+      if (withTools) {
+        body.tools = OPENAI_TOOLS;
+        body.tool_choice = 'auto';
+      }
+      return body;
+    },
+  });
 }
 
-export async function testAiConnection(config: AiConfig): Promise<string> {
+export async function testAiConnection(
+  config: AiConfig,
+  target: 'primary' | 'light' | 'fallback' = 'primary'
+): Promise<{ reply: string; modelUsed: string }> {
   const callName = config.userCallName || '老大';
-  const json = await callDeepSeekRaw(
+  let candidate: RouteCandidate | null = null;
+
+  if (target === 'primary') {
+    if (!config.apiKey.trim()) throw new Error('请先填写主线路 API Key');
+    candidate = {
+      tier: 'primary',
+      label: `主线路 (${config.model})`,
+      apiKey: config.apiKey.trim(),
+      baseUrl: normalizeBaseUrl(config.baseUrl, GEMINI_OPENAI_BASE_URL),
+      model: config.model.trim() || DEFAULT_CONFIG.model,
+    };
+  } else if (target === 'light') {
+    if (!config.apiKey.trim()) throw new Error('请先填写主线路 API Key');
+    if (!config.lightModel.trim()) throw new Error('请先填写轻量模型 ID（如 gemini-2.5-flash-lite）');
+    candidate = {
+      tier: 'light',
+      label: `轻量模型 (${config.lightModel})`,
+      apiKey: config.apiKey.trim(),
+      baseUrl: normalizeBaseUrl(config.baseUrl, GEMINI_OPENAI_BASE_URL),
+      model: config.lightModel.trim(),
+    };
+  } else {
+    if (!config.fallbackApiKey.trim()) throw new Error('请先填写备用线路 API Key');
+    candidate = {
+      tier: 'fallback',
+      label: `备用线路 (${config.fallbackModel})`,
+      apiKey: config.fallbackApiKey.trim(),
+      baseUrl: normalizeBaseUrl(config.fallbackBaseUrl, DEEPSEEK_BASE_URL),
+      model: config.fallbackModel.trim() || DEFAULT_CONFIG.fallbackModel,
+    };
+  }
+
+  const res = await callModelWithRouting({
     config,
-    `你是「${config.assistantName || '小进'}」，是一位温柔甜美、满眼崇拜的专属女性小跟班助理。用不超过 25 字软甜又热情地跟${callName}打招呼报到，表示随时听候差遣。`,
-    [{ role: 'user', content: '喂，连上了吗？' }],
-    false
-  );
-  const reply = String(json?.choices?.[0]?.message?.content || '').trim() || `${callName}好呀！我连上啦，随时听你吩咐～`;
-  return reply;
+    scene: 'chat',
+    systemInstruction: `你是「${config.assistantName || '小进'}」，是一位聪明贴心的专属女助理。用不超过 25 字自然暖心地跟${callName}打招呼报到，表示随时待命。`,
+    messages: [{ role: 'user', content: '喂，连上了吗？' }],
+    withTools: false,
+    temperature: 0.72,
+    explicitCandidates: [candidate],
+  });
+
+  const choices = res.json?.choices as Array<{ message?: { content?: string } }> | undefined;
+  const reply =
+    String(choices?.[0]?.message?.content || '').trim() ||
+    `${callName}好呀！我连上啦，随时听你吩咐～`;
+  return { reply, modelUsed: res.usedCandidate.model };
 }
 
 /**
- * 主动开聊引擎：结合当下时间段 + 用户今日真实状态 + 全局记忆，主动先发一条像真人的开场消息
+ * 主动开聊引擎：优先使用轻量模型 / 备用线路省主模型 RPD 额度
  */
 export async function triggerProactiveGreeting(
   currentAppState: AppState,
   options: { force?: boolean; pushToNotification?: boolean } = {}
 ): Promise<{ store: AiStoreData; message: ChatMessage } | null> {
   const store = loadAiStore();
-  if (!store.config.apiKey.trim()) return null;
+  const candidates = buildRouteCandidates(store.config, 'proactive');
+  if (candidates.length === 0) return null;
   if (!options.force && !store.config.proactiveEnabled) return null;
 
   const { key: slotKey, periodLabel } = getCurrentDaySlotKey();
@@ -748,22 +832,34 @@ export async function triggerProactiveGreeting(
 
   const recentMsgs = store.messages
     .filter((m) => m.id !== 'welcome')
-    .slice(-8)
-    .map((m) => `${m.role === 'user' ? '用户' : store.config.assistantName}：${m.text}`)
+    .slice(-6)
+    .map((m) => `${m.role === 'user' ? '老大' : store.config.assistantName}：${m.text}`)
     .join('\n');
 
-  const prompt = `现在是「${periodLabel}」，请你以温柔甜美、满眼崇拜的专属女性小跟班身份，主动给老大发一条贴心问候/夸夸消息（就像乖巧粘人的女生在微信上热情给老大发消息一样）。
+  const runtimeCtx = buildRuntimeContextMessage(currentAppState);
+  const prompt = `${runtimeCtx}
+
+现在是「${periodLabel}」，请你以聪明贴心的专属女助理身份，主动给老大发一条自然问候消息（像熟人在微信上发消息一样）。
 要求：
-1. 结合此刻时间（凌晨就软乎乎心疼劝老大早点休息别太累；早上就元气甜甜问好问今天有什么安排；下午就温柔递茶顺毛问要不要帮忙打下手；晚上就满眼星星地夸老大今天辛苦了）、老大今天的真实打卡/专注数据，以及全局记忆里的事。
-2. 语气一定要甜美乖巧、护短捧场、情绪价值拉满，绝对不能凶或说教！控制在 2~3 句以内，结尾轻快撒娇问老大有什么吩咐。
+1. 结合此刻时段、老大今天的真实打卡/专注数据以及全局记忆，说一句真正贴心或能接上茬的话（凌晨软心疼劝休息；上午简短元气打招呼；下午关心进展；晚上收尾夸夸）。
+2. 语气自然暖心、不凶不说教，控制在 2~3 句以内。
 3. 直接输出你要发给老大的那条消息本身，不要加引号或旁白。${
-    recentMsgs ? `\n\n最近聊过的内容参考（别重复问一样的话）：\n${recentMsgs}` : ''
+    recentMsgs ? `\n\n最近聊过的内容参考（别重复一样的话）：\n${recentMsgs}` : ''
   }`;
 
-  const sysPrompt = buildSystemInstruction(store, currentAppState);
-  const json = await callDeepSeekRaw(store.config, sysPrompt, [{ role: 'user', content: prompt }], false);
+  const sysPrompt = buildSystemInstruction(store);
+  const res = await callModelWithRouting({
+    config: store.config,
+    scene: 'proactive',
+    systemInstruction: sysPrompt,
+    messages: [{ role: 'user', content: prompt }],
+    withTools: false,
+    temperature: 0.72,
+    explicitCandidates: candidates,
+  });
 
-  const text = String(json?.choices?.[0]?.message?.content || '').trim();
+  const choices = res.json?.choices as Array<{ message?: { content?: string } }> | undefined;
+  const text = String(choices?.[0]?.message?.content || '').trim();
   if (!text) return null;
 
   const msg: ChatMessage = {
@@ -771,6 +867,9 @@ export async function triggerProactiveGreeting(
     role: 'model',
     text,
     proactive: true,
+    modelUsed: res.usedCandidate.model,
+    routedFromFallback: res.routedFromFallback,
+    routeNote: res.routedFromFallback ? `已自动切换至 ${res.usedCandidate.label}` : undefined,
     timestamp: new Date().toISOString(),
   };
 
@@ -796,6 +895,10 @@ export async function sendAiMessage(
   if (!cleanText) throw new Error('请输入想聊的内容');
 
   let store = loadAiStore();
+  if (buildRouteCandidates(store.config, 'chat').length === 0) {
+    throw new Error('请先点击右上角「设置」填入主线路或备用线路的 API Key');
+  }
+
   const userMsg: ChatMessage = {
     id: uid('msg'),
     role: 'user',
@@ -811,28 +914,74 @@ export async function sendAiMessage(
     content: m.text,
   }));
 
+  // 将实时状态注入在最新一条 user 消息之前，既保证时效性又不破坏 System Prompt 缓存
+  const runtimeMsg: OpenAiMessage = {
+    role: 'user',
+    content: buildRuntimeContextMessage(currentAppState),
+  };
+  const lastUserIdx = messages.length - 1;
+  if (lastUserIdx >= 0) {
+    messages.splice(lastUserIdx, 0, runtimeMsg);
+  } else {
+    messages.push(runtimeMsg);
+  }
+
   const executedBadges: ExecutedActionBadge[] = [];
   let latestAppState = currentAppState;
   let finalText = '';
+  let lastUsedModel = '';
+  let anyFallback = false;
+  let fallbackNote: string | undefined;
 
   for (let round = 0; round < 4; round++) {
-    const sysPrompt = buildSystemInstruction(store, latestAppState);
-    const json = await callDeepSeekRaw(store.config, sysPrompt, messages, true);
-    const choiceMsg = json?.choices?.[0]?.message;
-    const textContent = String(choiceMsg?.content || '').trim();
-    const toolCalls: OpenAiToolCall[] = Array.isArray(choiceMsg?.tool_calls) ? choiceMsg.tool_calls : [];
+    const sysPrompt = buildSystemInstruction(store);
+    const res = await callModelWithRouting({
+      config: store.config,
+      scene: 'chat',
+      systemInstruction: sysPrompt,
+      messages,
+      withTools: true,
+      temperature: round === 0 ? 0.6 : 0.72,
+    });
 
-    if (toolCalls.length === 0) {
+    lastUsedModel = res.usedCandidate.model;
+    if (res.routedFromFallback) {
+      anyFallback = true;
+      fallbackNote = `主线路受限或繁忙，已自动切换至 ${res.usedCandidate.label}`;
+    }
+
+    const choices = res.json?.choices as
+      | Array<{
+          message?: {
+            content?: string | null;
+            tool_calls?: OpenAiToolCall[];
+            reasoning_content?: string | null;
+          };
+        }>
+      | undefined;
+    const choiceMsg = choices?.[0]?.message;
+    const textContent = String(choiceMsg?.content || '').trim();
+    const rawToolCalls: OpenAiToolCall[] = Array.isArray(choiceMsg?.tool_calls) ? choiceMsg.tool_calls : [];
+
+    if (rawToolCalls.length === 0) {
       finalText = textContent || '收到啦，继续保持！';
       break;
     }
 
+    const normalizedToolCalls = rawToolCalls.map((tc, idx) => ({
+      ...tc,
+      id: tc.id || `call_${round}_${idx}`,
+    }));
+
     const assistantTurn: OpenAiMessage = {
       role: 'assistant',
-      content: choiceMsg?.content ?? null,
-      tool_calls: toolCalls,
+      content: choiceMsg?.content ?? '',
+      tool_calls: normalizedToolCalls,
     };
-    if (choiceMsg?.reasoning_content !== undefined) {
+    if (
+      choiceMsg?.reasoning_content !== undefined &&
+      /deepseek/i.test(res.usedCandidate.baseUrl)
+    ) {
       assistantTurn.reasoning_content = choiceMsg.reasoning_content;
     }
     messages.push(assistantTurn);
@@ -845,7 +994,7 @@ export async function sendAiMessage(
       });
     };
 
-    for (const tc of toolCalls) {
+    for (const tc of normalizedToolCalls) {
       const fnName = tc.function?.name || '';
       const args = parseToolArgs(tc.function?.arguments);
       try {
@@ -855,14 +1004,24 @@ export async function sendAiMessage(
             ? (args.category as MemoryCategory)
             : 'other';
           const content = String(args.content || '').trim();
-          const res = addMemoryItem(cat, content, 'auto');
-          store = res.store;
+          const memRes = addMemoryItem(cat, content, 'auto');
+          store = memRes.store;
           executedBadges.push({
             icon: '🧠',
-            label: res.updated ? '更新全局记忆' : '记入全局记忆',
+            label: memRes.updated ? '更新全局记忆' : '记入全局记忆',
             detail: content,
           });
-          pushToolResp(tc.id, { ok: true, id: res.item.id, saved: content });
+          pushToolResp(tc.id, { ok: true, id: memRes.item.id, saved: content });
+        } else if (fnName === 'update_memory') {
+          const memoryId = String(args.memoryId || '').trim();
+          const validCats: MemoryCategory[] = ['goal', 'profile', 'preference', 'plan', 'reflection', 'other'];
+          const cat = validCats.includes(args.category as MemoryCategory)
+            ? (args.category as MemoryCategory)
+            : 'other';
+          const content = String(args.content || '').trim();
+          store = updateMemoryItem(memoryId, cat, content);
+          executedBadges.push({ icon: '🧠', label: '刷新全局记忆', detail: content });
+          pushToolResp(tc.id, { ok: true, id: memoryId, updated: content });
         } else if (fnName === 'delete_memory') {
           const memoryId = String(args.memoryId || '');
           store = deleteMemoryItem(memoryId);
@@ -871,63 +1030,63 @@ export async function sendAiMessage(
         } else if (fnName === 'checkin_habit') {
           const habitId = Number(args.habitId);
           const note = String(args.note || '');
-          const res = await api.checkInHabit(habitId, note);
-          latestAppState = res.state;
-          onAppStateChange(res.state, res.feedback);
+          const apiRes = await api.checkInHabit(habitId, note);
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state, apiRes.feedback);
           executedBadges.push({
             icon: '⚡',
-            label: res.alreadyDone ? '今日已完成' : `打卡 +${res.feedback.xpDelta}XP`,
-            detail: res.feedback.title,
+            label: apiRes.alreadyDone ? '今日已完成' : `打卡 +${apiRes.feedback.xpDelta}XP`,
+            detail: apiRes.feedback.title,
           });
           pushToolResp(tc.id, {
             ok: true,
-            alreadyDone: res.alreadyDone,
-            title: res.feedback.title,
-            xpDelta: res.feedback.xpDelta,
-            coinDelta: res.feedback.coinDelta,
+            alreadyDone: apiRes.alreadyDone,
+            title: apiRes.feedback.title,
+            xpDelta: apiRes.feedback.xpDelta,
+            coinDelta: apiRes.feedback.coinDelta,
           });
         } else if (fnName === 'record_micro_win') {
           const title = String(args.title || '').trim();
           const xp = Number(args.xp) || 20;
           const coins = Number(args.coins) || 10;
-          const res = await api.recordMicroWin({ title, xp, coins });
-          latestAppState = res.state;
-          onAppStateChange(res.state, res.feedback);
+          const apiRes = await api.recordMicroWin({ title, xp, coins });
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state, apiRes.feedback);
           executedBadges.push({
             icon: '🌟',
-            label: `微行动 +${res.feedback.xpDelta}XP`,
+            label: `微行动 +${apiRes.feedback.xpDelta}XP`,
             detail: title,
           });
-          pushToolResp(tc.id, { ok: true, xpDelta: res.feedback.xpDelta, coinDelta: res.feedback.coinDelta });
+          pushToolResp(tc.id, { ok: true, xpDelta: apiRes.feedback.xpDelta, coinDelta: apiRes.feedback.coinDelta });
         } else if (fnName === 'create_habit') {
           const title = String(args.title || '').trim();
-          const res = await api.createHabit({
+          const apiRes = await api.createHabit({
             title,
             icon: String(args.icon || '⚡'),
             category: String(args.category || '成长'),
             xpReward: Number(args.xpReward) || 25,
             coinReward: Number(args.coinReward) || 12,
           });
-          latestAppState = res.state;
-          onAppStateChange(res.state);
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state);
           executedBadges.push({ icon: '➕', label: '新增习惯', detail: title });
           pushToolResp(tc.id, { ok: true, title });
         } else if (fnName === 'create_reminder') {
           const title = String(args.title || '').trim();
           const timeHhmm = String(args.timeHhmm || '').trim();
-          const message = String(args.message || `老大，到点做「${title}」啦，人家陪着你一起加油呀 ⚡`).trim();
-          const res = await api.createReminder({ title, timeHhmm, message });
-          latestAppState = res.state;
-          onAppStateChange(res.state);
+          const message = String(args.message || `老大，到点做「${title}」啦，随时冲 ⚡`).trim();
+          const apiRes = await api.createReminder({ title, timeHhmm, message });
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state);
           executedBadges.push({ icon: '⏰', label: `已设 ${timeHhmm} 提醒`, detail: title });
           pushToolResp(tc.id, { ok: true, title, timeHhmm });
         } else if (fnName === 'start_focus') {
           const taskTitle = String(args.taskTitle || '深度专注').trim();
           const minutes = Math.max(5, Math.min(120, Number(args.minutes) || 25));
           const mode = args.mode === 'stopwatch' ? 'stopwatch' : 'pomodoro';
-          const res = await api.startFocus({ taskTitle, mode, plannedSeconds: minutes * 60 });
-          latestAppState = res.state;
-          onAppStateChange(res.state);
+          const apiRes = await api.startFocus({ taskTitle, mode, plannedSeconds: minutes * 60 });
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state);
           executedBadges.push({
             icon: '🎯',
             label: mode === 'pomodoro' ? `开启 ${minutes}m 番茄钟` : '开启心流正计时',
@@ -937,14 +1096,14 @@ export async function sendAiMessage(
         } else if (fnName === 'create_reward') {
           const title = String(args.title || '').trim();
           const costCoins = Math.max(10, Number(args.costCoins) || 80);
-          const res = await api.createReward({
+          const apiRes = await api.createReward({
             title,
             icon: String(args.icon || '🎁'),
             costCoins,
             description: String(args.description || '用努力换来的正向奖励'),
           });
-          latestAppState = res.state;
-          onAppStateChange(res.state);
+          latestAppState = apiRes.state;
+          onAppStateChange(apiRes.state);
           executedBadges.push({ icon: '🎁', label: `新增奖励 (${costCoins}币)`, detail: title });
           pushToolResp(tc.id, { ok: true, title, costCoins });
         } else {
@@ -965,6 +1124,9 @@ export async function sendAiMessage(
     role: 'model',
     text: finalText,
     actions: executedBadges.length > 0 ? executedBadges : undefined,
+    modelUsed: lastUsedModel || undefined,
+    routedFromFallback: anyFallback || undefined,
+    routeNote: fallbackNote,
     timestamp: new Date().toISOString(),
   };
 

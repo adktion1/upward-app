@@ -18,7 +18,8 @@ import type { AppState, FeedbackPayload } from '../types';
 import {
   DEFAULT_PERSONA,
   MEMORY_CATEGORY_LABELS,
-  MODEL_PRESETS,
+  PRIMARY_MODEL_PRESETS,
+  PROVIDER_PRESETS,
   addMemoryItem,
   clearChatMessages,
   deleteMemoryItem,
@@ -41,10 +42,10 @@ interface Props {
 type SubTab = 'chat' | 'memory' | 'settings';
 
 const QUICK_PROMPTS = [
+  '帮我复盘今天，顺便记下我的目标',
+  '帮我规划一下接下来 1 小时干嘛',
+  '有点累了想歇会，陪我聊两句',
   '快来夸夸老大今天表现怎么样呀',
-  '老大有点累了想摸鱼，快哄哄我',
-  '帮老大规划一下接下来 1 小时干嘛',
-  '帮老大复盘今天，顺便记下我的目标',
 ];
 
 function formatClock(iso: string): string {
@@ -78,10 +79,14 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
   // 设置表单状态
   const [cfg, setCfg] = useState(store.config);
   const [showKey, setShowKey] = useState(false);
+  const [showFallbackKey, setShowFallbackKey] = useState(false);
   const [cfgNotice, setCfgNotice] = useState('');
-  const [testingApi, setTestingApi] = useState(false);
+  const [testingTarget, setTestingTarget] = useState<'primary' | 'light' | 'fallback' | null>(null);
 
-  const hasApiKey = Boolean(store.config.apiKey.trim());
+  const hasAnyApiKey = Boolean(
+    store.config.apiKey.trim() ||
+      (store.config.fallbackEnabled && store.config.fallbackApiKey.trim())
+  );
 
   // 滚动到最新消息
   useEffect(() => {
@@ -92,7 +97,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
 
   // 每次进入聊天页时：若当前时段还没主动搭话过，自动触发一次 AI 主动开场
   useEffect(() => {
-    if (subTab !== 'chat' || !hasApiKey || !store.config.proactiveEnabled || proactiveTriedRef.current) {
+    if (subTab !== 'chat' || !hasAnyApiKey || !store.config.proactiveEnabled || proactiveTriedRef.current) {
       return;
     }
     proactiveTriedRef.current = true;
@@ -105,13 +110,13 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
         // 静默忽略自动开场失败，避免打扰用户
       })
       .finally(() => setSending(false));
-  }, [subTab, hasApiKey, store.config.proactiveEnabled, appState]);
+  }, [subTab, hasAnyApiKey, store.config.proactiveEnabled, appState]);
 
   async function handleSend(customText?: string) {
     const text = (customText ?? input).trim();
     if (!text || sending) return;
-    if (!hasApiKey) {
-      setChatErr('还没配置 DeepSeek API Key，点击右上角「设置」填入后就能立刻开聊！');
+    if (!hasAnyApiKey) {
+      setChatErr('还没配置 API Key，点击右上角「设置」填入 Gemini 或兼容模型 Key 就能开聊！');
       return;
     }
     setChatErr('');
@@ -130,8 +135,8 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
 
   async function handleManualProactive() {
     if (sending) return;
-    if (!hasApiKey) {
-      setChatErr('请先去「设置」填入 DeepSeek API Key 再让 TA 主动来找你聊~');
+    if (!hasAnyApiKey) {
+      setChatErr('请先去「设置」填入 API Key 再让 TA 主动来找你聊~');
       return;
     }
     setChatErr('');
@@ -195,28 +200,62 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
     const next = updateAiConfig(cfg);
     setStore(next);
     setCfg(next.config);
-    setCfgNotice('✅ 设置已保存！主动开聊定时提醒已同步至手机原生闹钟。');
+    setCfgNotice('✅ 设置已保存！模型路由冷却已重置，主动开聊闹钟已同步。');
   }
 
-  async function handleTestApi() {
+  async function handleTestApi(target: 'primary' | 'light' | 'fallback') {
     const saved = updateAiConfig(cfg);
     setStore(saved);
-    setTestingApi(true);
-    setCfgNotice('正在呼叫 DeepSeek 测试连通性...');
+    setCfg(saved.config);
+    setTestingTarget(target);
+    const labelMap = { primary: '主线路', light: '轻量模型', fallback: '备用线路' };
+    setCfgNotice(`正在测试${labelMap[target]}连通性...`);
     try {
-      const reply = await testAiConnection(saved.config);
-      setCfgNotice(`✅ 连接成功！${saved.config.assistantName} 回复：「${reply}」`);
+      const res = await testAiConnection(saved.config, target);
+      setCfgNotice(`✅ ${labelMap[target]}（${res.modelUsed}）连接成功！${saved.config.assistantName} 回复：「${res.reply}」`);
     } catch (err) {
       setCfgNotice(`❌ ${(err as Error).message}`);
     } finally {
-      setTestingApi(false);
+      setTestingTarget(null);
     }
+  }
+
+  function applyPrimaryPreset(presetId: string) {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setCfg({
+      ...cfg,
+      baseUrl: preset.baseUrl,
+      model: preset.defaultModel,
+      lightModel: preset.defaultLightModel,
+    });
+    setCfgNotice(`已填入主线路预设：${preset.name}（${preset.hint}）`);
+  }
+
+  function applyFallbackPreset(presetId: string) {
+    const preset = PROVIDER_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setCfg({
+      ...cfg,
+      fallbackEnabled: true,
+      fallbackBaseUrl: preset.baseUrl,
+      fallbackModel: preset.defaultModel,
+    });
+    setCfgNotice(`已填入备用线路预设：${preset.name}（${preset.hint}）`);
   }
 
   const filteredMemories =
     memCatFilter === 'all'
       ? store.memories
       : store.memories.filter((m) => m.category === memCatFilter);
+
+  const routeSummaryParts = [
+    `主力 ${store.config.model}`,
+    store.config.lightModel ? `轻量 ${store.config.lightModel}` : null,
+    store.config.fallbackEnabled && store.config.fallbackApiKey.trim()
+      ? `兜底 ${store.config.fallbackModel}`
+      : null,
+  ].filter(Boolean);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -249,10 +288,10 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             </div>
             <div>
               <div style={{ fontWeight: 800, fontSize: 16 }}>
-                {store.config.assistantName} · DeepSeek 私人助理
+                {store.config.assistantName} · AI 私人助理
               </div>
               <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                全局记忆 {store.memories.length} 条 · {store.config.proactiveEnabled ? '每日主动开聊已开启' : '主动开聊已暂停'}
+                {routeSummaryParts.join(' · ')} · 记忆 {store.memories.length} 条
               </div>
             </div>
           </div>
@@ -283,7 +322,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
       {/* 子视图 1：聊天对话 */}
       {subTab === 'chat' && (
         <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {!hasApiKey && (
+          {!hasAnyApiKey && (
             <div
               style={{
                 padding: '12px 14px',
@@ -298,7 +337,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
               }}
             >
               <div style={{ fontSize: 12, color: '#fde68a', lineHeight: 1.5 }}>
-                还没配置 DeepSeek API Key。前往 platform.deepseek.com 创建 Key 并填入设置，即可激活真人聊天、工具调用与全局记忆（国内直连，无需代理）！
+                还没配置模型 API Key。支持 <b>Gemini 官方</b>（推荐主力）与 <b>DeepSeek / 智谱免费 / 豆包 / 千问</b> 备用兜底，限流自动无感切换！
               </div>
               <button className="btn btn-sm btn-amber" onClick={() => setSubTab('settings')}>
                 去填 API Key
@@ -341,14 +380,24 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                       ))}
                     </div>
                   )}
-                  <div className="ai-msg-time">{formatClock(m.timestamp)}</div>
+                  <div className="ai-msg-meta">
+                    {m.role === 'model' && m.modelUsed && (
+                      <span
+                        className={`ai-model-tag ${m.routedFromFallback ? 'fallback' : ''}`}
+                        title={m.routeNote || m.modelUsed}
+                      >
+                        {m.routedFromFallback ? `自动降级 · ${m.modelUsed}` : m.modelUsed}
+                      </span>
+                    )}
+                    <span className="ai-msg-time">{formatClock(m.timestamp)}</span>
+                  </div>
                 </div>
               </div>
             ))}
             {sending && (
               <div className="ai-msg-row model">
                 <div className="ai-bubble model" style={{ color: '#94a3b8' }}>
-                  {store.config.assistantName} 正在打字...
+                  {store.config.assistantName} 正在思考回复...
                 </div>
               </div>
             )}
@@ -364,6 +413,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                 border: '1px solid rgba(251, 113, 133, 0.35)',
                 color: '#fda4af',
                 fontSize: 12,
+                whiteSpace: 'pre-wrap',
               }}
             >
               {chatErr}
@@ -426,7 +476,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
           </div>
 
           <p style={{ margin: 0, fontSize: 12, color: '#94a3b8', lineHeight: 1.6 }}>
-            这里的每一条记忆都会在每次对话时自动注入给 {store.config.assistantName}，跨天永久生效。平时聊天中透露的目标、作息和喜好会自动写入，你也可以随时手动增删。
+            这里的每一条记忆都会在每次对话时自动注入给 {store.config.assistantName}，跨天永久生效。平时聊天中透露的目标、作息和喜好会自动写入或更新，你也可以随时手动增删。
           </p>
 
           {memNotice && (
@@ -485,7 +535,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                 style={{ flex: 1, minWidth: 180 }}
                 value={newMemContent}
                 onChange={(e) => setNewMemContent(e.target.value)}
-                placeholder="手动写一条想让 TA 永远记住的事（如：我容易晚上熬夜刷视频，请狠狠催我睡）"
+                placeholder="手动写一条想让 TA 永远记住的事（如：我容易晚上熬夜刷视频，请提醒我早睡）"
               />
               <button className="btn btn-primary" type="submit">
                 <Plus size={15} /> 记住
@@ -566,12 +616,12 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
         </div>
       )}
 
-      {/* 子视图 3：人设、主动开聊与 DeepSeek API 设置 */}
+      {/* 子视图 3：多级模型路由、人设与主动开聊设置 */}
       {subTab === 'settings' && (
         <form className="card" onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="card-head" style={{ marginBottom: 0 }}>
             <h2 className="card-title">
-              <Settings size={19} color="#fbbf24" /> DeepSeek API 与私人助理人设
+              <Settings size={19} color="#fbbf24" /> 智能路由与私人助理人设
             </h2>
           </div>
 
@@ -589,13 +639,14 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                 color: cfgNotice.startsWith('❌') ? '#fda4af' : '#d1fae5',
                 fontSize: 12,
                 lineHeight: 1.5,
+                whiteSpace: 'pre-wrap',
               }}
             >
               {cfgNotice}
             </div>
           )}
 
-          {/* API 区域 */}
+          {/* 1A. 主线路配置 */}
           <div
             style={{
               padding: 13,
@@ -607,20 +658,36 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
               gap: 10,
             }}
           >
-            <div style={{ fontWeight: 700, fontSize: 14, color: '#34d399' }}>1. DeepSeek / OpenAI 兼容 API 配置</div>
+            <div style={{ fontWeight: 700, fontSize: 14, color: '#34d399' }}>
+              1A. 主线路配置（推荐 Gemini 官方 OpenAI 兼容接口）
+            </div>
             <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
-              打开 <code>platform.deepseek.com/api_keys</code> 获取 API Key（国内直连无需代理，按量付费超低成本；也兼容任意 OpenAI 格式中转或模型）。Key 仅保存在你的设备本地。
+              点下方预设可一键填入 Base URL 与模型。Gemini 免费版同一 Key 下不同模型（如 <code>gemini-2.5-flash</code> 与 <code>gemini-2.5-flash-lite</code>）配额独立，配合下方轻量分流可大幅省额度。Key 仅存设备本地。
+            </div>
+
+            <div className="ai-preset-row">
+              {PROVIDER_PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: 11, padding: '4px 9px' }}
+                  onClick={() => applyPrimaryPreset(p.id)}
+                >
+                  {p.shortName}
+                </button>
+              ))}
             </div>
 
             <label style={{ fontSize: 12, color: '#94a3b8' }}>
-              DeepSeek API Key
+              主线路 API Key
               <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                 <input
                   className="input"
                   type={showKey ? 'text' : 'password'}
                   value={cfg.apiKey}
                   onChange={(e) => setCfg({ ...cfg, apiKey: e.target.value })}
-                  placeholder="sk-..."
+                  placeholder="AIza... 或 sk-..."
                 />
                 <button type="button" className="btn btn-sm" onClick={() => setShowKey((v) => !v)}>
                   {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -629,44 +696,172 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             </label>
 
             <label style={{ fontSize: 12, color: '#94a3b8' }}>
-              选择 DeepSeek 模型
+              常用主模型预设
               <select
                 className="select"
                 style={{ marginTop: 4 }}
-                value={MODEL_PRESETS.some((p) => p.id === cfg.model) ? cfg.model : '__custom__'}
+                value={PRIMARY_MODEL_PRESETS.some((p) => p.id === cfg.model) ? cfg.model : '__custom__'}
                 onChange={(e) => {
                   if (e.target.value !== '__custom__') {
                     setCfg({ ...cfg, model: e.target.value });
                   }
                 }}
               >
-                {MODEL_PRESETS.map((p) => (
+                {PRIMARY_MODEL_PRESETS.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
                   </option>
                 ))}
-                <option value="__custom__">自定义模型名称（在下方输入，兼容 OpenAI 格式）</option>
+                <option value="__custom__">自定义模型名称（在下方输入）</option>
               </select>
             </label>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
               <label style={{ fontSize: 12, color: '#94a3b8' }}>
-                模型 ID（可直接手改）
+                主模型 ID（聊天 / 规划 / 工具）
                 <input
                   className="input"
                   style={{ marginTop: 4 }}
                   value={cfg.model}
                   onChange={(e) => setCfg({ ...cfg, model: e.target.value })}
+                  placeholder="gemini-2.5-flash"
+                />
+              </label>
+              <label style={{ fontSize: 12, color: '#94a3b8' }}>
+                同账号轻量模型 ID（主动问候 + 一级降级，可选）
+                <input
+                  className="input"
+                  style={{ marginTop: 4 }}
+                  value={cfg.lightModel}
+                  onChange={(e) => setCfg({ ...cfg, lightModel: e.target.value })}
+                  placeholder="gemini-2.5-flash-lite（无则留空）"
+                />
+              </label>
+            </div>
+
+            <label style={{ fontSize: 12, color: '#94a3b8' }}>
+              主线路 Base URL
+              <input
+                className="input"
+                style={{ marginTop: 4 }}
+                value={cfg.baseUrl}
+                onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })}
+                placeholder="https://generativelanguage.googleapis.com/v1beta/openai"
+              />
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={cfg.proactiveUseLightModel}
+                onChange={(e) => setCfg({ ...cfg, proactiveUseLightModel: e.target.checked })}
+              />
+              每日主动问候优先走轻量 / 备用模型（省主模型 RPD 额度）
+            </label>
+
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={cfg.autoFallback}
+                onChange={(e) => setCfg({ ...cfg, autoFallback: e.target.checked })}
+              />
+              主模型限流 (429) 或网络超时时自动降级到轻量 / 备用模型
+            </label>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-amber"
+                disabled={testingTarget !== null}
+                onClick={() => handleTestApi('primary')}
+              >
+                <CheckCircle2 size={14} /> {testingTarget === 'primary' ? '测试中...' : '测试主线路'}
+              </button>
+              {cfg.lightModel.trim() && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={testingTarget !== null}
+                  onClick={() => handleTestApi('light')}
+                >
+                  <CheckCircle2 size={14} /> {testingTarget === 'light' ? '测试中...' : '测试轻量模型'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* 1B. 备用兜底线路 */}
+          <div
+            style={{
+              padding: 13,
+              borderRadius: 14,
+              background: 'rgba(15, 23, 42, 0.78)',
+              border: '1px solid rgba(148, 163, 184, 0.16)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 14, color: '#a78bfa' }}>
+              1B. 备用兜底线路（429 / 无代理 / 繁忙时无缝接管）
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <input
+                type="checkbox"
+                checked={cfg.fallbackEnabled}
+                onChange={(e) => setCfg({ ...cfg, fallbackEnabled: e.target.checked })}
+              />
+              启用备用服务商兜底（推荐配智谱免费 glm-4-flash、豆包、千问或 DeepSeek）
+            </label>
+
+            <div className="ai-preset-row">
+              {PROVIDER_PRESETS.filter((p) => p.id !== 'gemini').map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  className="btn btn-sm"
+                  style={{ fontSize: 11, padding: '4px 9px' }}
+                  onClick={() => applyFallbackPreset(p.id)}
+                >
+                  {p.shortName}
+                </button>
+              ))}
+            </div>
+
+            <label style={{ fontSize: 12, color: '#94a3b8' }}>
+              备用线路 API Key
+              <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                <input
+                  className="input"
+                  type={showFallbackKey ? 'text' : 'password'}
+                  value={cfg.fallbackApiKey}
+                  onChange={(e) => setCfg({ ...cfg, fallbackApiKey: e.target.value })}
+                  placeholder="sk-..."
+                />
+                <button type="button" className="btn btn-sm" onClick={() => setShowFallbackKey((v) => !v)}>
+                  {showFallbackKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                </button>
+              </div>
+            </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+              <label style={{ fontSize: 12, color: '#94a3b8' }}>
+                备用模型 ID
+                <input
+                  className="input"
+                  style={{ marginTop: 4 }}
+                  value={cfg.fallbackModel}
+                  onChange={(e) => setCfg({ ...cfg, fallbackModel: e.target.value })}
                   placeholder="deepseek-chat"
                 />
               </label>
               <label style={{ fontSize: 12, color: '#94a3b8' }}>
-                API Base URL（默认 DeepSeek 官方，可改兼容接口）
+                备用 Base URL
                 <input
                   className="input"
                   style={{ marginTop: 4 }}
-                  value={cfg.baseUrl}
-                  onChange={(e) => setCfg({ ...cfg, baseUrl: e.target.value })}
+                  value={cfg.fallbackBaseUrl}
+                  onChange={(e) => setCfg({ ...cfg, fallbackBaseUrl: e.target.value })}
                   placeholder="https://api.deepseek.com/v1"
                 />
               </label>
@@ -675,16 +870,16 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             <div>
               <button
                 type="button"
-                className="btn btn-sm btn-amber"
-                disabled={testingApi}
-                onClick={handleTestApi}
+                className="btn btn-sm"
+                disabled={testingTarget !== null}
+                onClick={() => handleTestApi('fallback')}
               >
-                <CheckCircle2 size={14} /> {testingApi ? '测试中...' : '测试 API 连通性'}
+                <CheckCircle2 size={14} /> {testingTarget === 'fallback' ? '测试中...' : '测试备用线路'}
               </button>
             </div>
           </div>
 
-          {/* 真人人设区域 */}
+          {/* 2. 私人助理人设区域 */}
           <div
             style={{
               padding: 13,
@@ -697,7 +892,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（甜美小跟班 × 满级夸夸）</span>
+              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（聪明贴心 × 偏心护短）</span>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -751,7 +946,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             </label>
           </div>
 
-          {/* 每日主动开聊定时计划 */}
+          {/* 3. 每日主动开聊定时计划 */}
           <div
             style={{
               padding: 13,

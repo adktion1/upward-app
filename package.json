@@ -9,7 +9,7 @@
     "dev:client": "vite --config client/vite.config.ts client",
     "build": "vite build --config client/vite.config.ts client",
     "start": "node server/index.mjs",
-    "test": "node --test tests/api.test.mjs"
+    "test": "node --test tests/api.test.mjs tests/ai-router.test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^6.2.4",
