@@ -892,7 +892,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（聪明贴心 × 偏心护短）</span>
+              <span style={{ fontWeight: 700, fontSize: 14, color: '#fbbf24' }}>2. 私人助理人设（聪明幽默 × 偏心护短）</span>
               <button
                 type="button"
                 className="btn btn-sm"
