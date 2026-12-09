@@ -19,8 +19,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     name: 'Gemini 官方 (OpenAI 兼容)',
     shortName: 'Gemini',
     baseUrl: GEMINI_OPENAI_BASE_URL,
-    defaultModel: 'gemini-4-hydrogen',
-    defaultLightModel: 'gemini-3.5-flash-lite',
+    defaultModel: 'gemini-flash-lite-latest',
+    defaultLightModel: 'gemini-3.1-flash-lite',
     hint: '需可访问 Google 网络；配额按模型独立计算，flash-lite 可承接主动问候与一级降级',
   },
   {
@@ -80,9 +80,10 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 export const PRIMARY_MODEL_PRESETS = [
-  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (gemini-4-hydrogen · 推荐主力 · 聪明且支持工具)' },
-  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite · 高额度轻量)' },
-  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Latest (gemini-flash-lite-latest · 官方自动最新)' },
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Latest (gemini-flash-lite-latest · 推荐主力 · 秒回稳且永不下线)' },
+  { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (gemini-3.1-flash-lite · 高速稳定轻量)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite · 备选轻量)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (gemini-4-hydrogen · 预览版，高峰期可能 503)' },
   { id: 'deepseek-chat', label: 'DeepSeek-V3 (deepseek-chat · 国内直连)' },
   { id: 'deepseek-reasoner', label: 'DeepSeek-R1 (deepseek-reasoner · 深度推理)' },
   { id: 'glm-4-flash', label: '智谱 GLM-4-Flash (glm-4-flash · 免费)' },
@@ -142,11 +143,11 @@ export function normalizeBaseUrl(raw: string, fallbackDefault: string): string {
 export function upgradeDeprecatedGeminiModel(model: string, role: 'primary' | 'light'): string {
   const clean = (model || '').trim();
   if (!clean) return '';
-  if (/^gemini-2\.5-flash-lite$/i.test(clean)) {
-    return 'gemini-3.5-flash-lite';
+  if (/^gemini-2\.5-flash-lite$/i.test(clean) || (role === 'light' && /^gemini-3\.5-flash-lite$/i.test(clean))) {
+    return 'gemini-3.1-flash-lite';
   }
-  if (/^gemini-2\.5-(flash|pro)$/i.test(clean)) {
-    return role === 'light' ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
+  if (/^gemini-2\.5-(flash|pro)$/i.test(clean) || /^gemini-4-hydrogen$/i.test(clean)) {
+    return role === 'light' ? 'gemini-3.1-flash-lite' : 'gemini-flash-lite-latest';
   }
   return clean;
 }

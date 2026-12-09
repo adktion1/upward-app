@@ -662,7 +662,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
               1A. 主线路配置（推荐 Gemini 官方 OpenAI 兼容接口）
             </div>
             <div style={{ fontSize: 12, color: '#94a3b8', lineHeight: 1.55 }}>
-              点下方预设可一键填入 Base URL 与模型。Gemini 免费版同一 Key 下不同模型（如 <code>gemini-4-hydrogen</code> 与 <code>gemini-3.5-flash-lite</code>）配额独立，配合下方轻量分流可大幅省额度。Key 仅存设备本地。
+              点下方预设可一键填入 Base URL 与模型。Gemini 免费版同一 Key 下不同模型（如 <code>gemini-flash-lite-latest</code> 与 <code>gemini-3.1-flash-lite</code>）配额独立，配合下方轻量分流可大幅省额度。Key 仅存设备本地。
             </div>
 
             <div className="ai-preset-row">
@@ -724,7 +724,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                   style={{ marginTop: 4 }}
                   value={cfg.model}
                   onChange={(e) => setCfg({ ...cfg, model: e.target.value })}
-                  placeholder="gemini-4-hydrogen"
+                  placeholder="gemini-flash-lite-latest"
                 />
               </label>
               <label style={{ fontSize: 12, color: '#94a3b8' }}>
@@ -734,7 +734,7 @@ export const AiAssistantView: React.FC<Props> = ({ appState, onAppStateChange })
                   style={{ marginTop: 4 }}
                   value={cfg.lightModel}
                   onChange={(e) => setCfg({ ...cfg, lightModel: e.target.value })}
-                  placeholder="gemini-3.5-flash-lite（无则留空）"
+                  placeholder="gemini-3.1-flash-lite（无则留空）"
                 />
               </label>
             </div>

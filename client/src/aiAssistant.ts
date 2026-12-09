@@ -126,8 +126,8 @@ export const DEFAULT_PERSONA = `你是一位聪明灵动、有幽默感又始终
 const DEFAULT_CONFIG: AiConfig = {
   apiKey: '',
   baseUrl: GEMINI_OPENAI_BASE_URL,
-  model: 'gemini-4-hydrogen',
-  lightModel: 'gemini-3.5-flash-lite',
+  model: 'gemini-flash-lite-latest',
+  lightModel: 'gemini-3.1-flash-lite',
   proactiveUseLightModel: true,
   autoFallback: true,
   fallbackEnabled: false,
@@ -790,7 +790,7 @@ export async function testAiConnection(
     };
   } else if (target === 'light') {
     if (!config.apiKey.trim()) throw new Error('请先填写主线路 API Key');
-    if (!config.lightModel.trim()) throw new Error('请先填写轻量模型 ID（如 gemini-3.5-flash-lite）');
+    if (!config.lightModel.trim()) throw new Error('请先填写轻量模型 ID（如 gemini-3.1-flash-lite）');
     candidate = {
       tier: 'light',
       label: `轻量模型 (${config.lightModel})`,

@@ -16,8 +16,8 @@ function makeConfig(overrides = {}) {
   return {
     apiKey: 'AIzaTestKey123',
     baseUrl: GEMINI_OPENAI_BASE_URL,
-    model: 'gemini-4-hydrogen',
-    lightModel: 'gemini-3.5-flash-lite',
+    model: 'gemini-flash-lite-latest',
+    lightModel: 'gemini-3.1-flash-lite',
     proactiveUseLightModel: true,
     autoFallback: true,
     fallbackEnabled: true,
@@ -50,13 +50,13 @@ test('buildRouteCandidates：chat 与 proactive 场景分流、关闭轻量优�
   const chatRoutes = buildRouteCandidates(cfg, 'chat');
   assert.deepEqual(
     chatRoutes.map((r) => `${r.tier}:${r.model}`),
-    ['primary:gemini-4-hydrogen', 'light:gemini-3.5-flash-lite', 'fallback:deepseek-chat']
+    ['primary:gemini-flash-lite-latest', 'light:gemini-3.1-flash-lite', 'fallback:deepseek-chat']
   );
 
   const proactiveRoutes = buildRouteCandidates(cfg, 'proactive');
   assert.deepEqual(
     proactiveRoutes.map((r) => `${r.tier}:${r.model}`),
-    ['light:gemini-3.5-flash-lite', 'fallback:deepseek-chat', 'primary:gemini-4-hydrogen']
+    ['light:gemini-3.1-flash-lite', 'fallback:deepseek-chat', 'primary:gemini-flash-lite-latest']
   );
 
   const proactiveNoLight = buildRouteCandidates(
@@ -65,7 +65,7 @@ test('buildRouteCandidates：chat 与 proactive 场景分流、关闭轻量优�
   );
   assert.deepEqual(
     proactiveNoLight.map((r) => `${r.tier}:${r.model}`),
-    ['primary:gemini-4-hydrogen', 'light:gemini-3.5-flash-lite', 'fallback:deepseek-chat']
+    ['primary:gemini-flash-lite-latest', 'light:gemini-3.1-flash-lite', 'fallback:deepseek-chat']
   );
 
   const fallbackOnly = buildRouteCandidates(makeConfig({ apiKey: '' }), 'chat');
@@ -75,12 +75,12 @@ test('buildRouteCandidates：chat 与 proactive 场景分流、关闭轻量优�
   );
 
   const sameModelDedup = buildRouteCandidates(
-    makeConfig({ lightModel: 'gemini-4-hydrogen', fallbackEnabled: false }),
+    makeConfig({ lightModel: 'gemini-flash-lite-latest', fallbackEnabled: false }),
     'chat'
   );
   assert.deepEqual(
     sameModelDedup.map((r) => `${r.tier}:${r.model}`),
-    ['primary:gemini-4-hydrogen']
+    ['primary:gemini-flash-lite-latest']
   );
 });
 
@@ -93,7 +93,7 @@ test('冷却机制：429 冷却后跳过，全冷却时回退最早恢复，clea
   const reordered = orderCandidatesByCooldown(candidates, now + 1_000);
   assert.deepEqual(
     reordered.map((r) => r.model),
-    ['gemini-3.5-flash-lite', 'deepseek-chat', 'gemini-4-hydrogen']
+    ['gemini-3.1-flash-lite', 'deepseek-chat', 'gemini-flash-lite-latest']
   );
 
   // 全部冷却时按最早解禁时间排序，绝不死锁
@@ -102,14 +102,14 @@ test('冷却机制：429 冷却后跳过，全冷却时回退最早恢复，clea
   const allCooling = orderCandidatesByCooldown(candidates, now + 1_000);
   assert.deepEqual(
     allCooling.map((r) => r.model),
-    ['deepseek-chat', 'gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+    ['deepseek-chat', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest']
   );
 
   clearRouteCooldowns();
   const afterClear = orderCandidatesByCooldown(candidates, now + 1_000);
   assert.deepEqual(
     afterClear.map((r) => r.model),
-    ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'deepseek-chat']
+    ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'deepseek-chat']
   );
 });
 
@@ -126,7 +126,7 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(String(init.body));
       calls1.push(body.model);
-      if (body.model === 'gemini-4-hydrogen') {
+      if (body.model === 'gemini-flash-lite-latest') {
         return new Response(JSON.stringify({ error: { message: 'quota exceeded' } }), { status: 429 });
       }
       return new Response(JSON.stringify({ choices: [{ message: { content: '轻量接管成功' } }] }), {
@@ -134,8 +134,8 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
       });
     },
   });
-  assert.deepEqual(calls1, ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']);
-  assert.equal(res1.usedCandidate.model, 'gemini-3.5-flash-lite');
+  assert.deepEqual(calls1, ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite']);
+  assert.equal(res1.usedCandidate.model, 'gemini-3.1-flash-lite');
   assert.equal(res1.routedFromFallback, true);
 
   // 2. 主 429 + 轻量 503 -> 备用成功
@@ -148,10 +148,10 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(String(init.body));
       calls2.push(body.model);
-      if (body.model === 'gemini-4-hydrogen') {
+      if (body.model === 'gemini-flash-lite-latest') {
         return new Response(JSON.stringify({ error: { message: 'rate limit' } }), { status: 429 });
       }
-      if (body.model === 'gemini-3.5-flash-lite') {
+      if (body.model === 'gemini-3.1-flash-lite') {
         return new Response(JSON.stringify({ error: { message: 'overloaded' } }), { status: 503 });
       }
       return new Response(JSON.stringify({ choices: [{ message: { content: '备用兜底成功' } }] }), {
@@ -159,7 +159,7 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
       });
     },
   });
-  assert.deepEqual(calls2, ['gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'deepseek-chat']);
+  assert.deepEqual(calls2, ['gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'deepseek-chat']);
   assert.equal(res2.usedCandidate.model, 'deepseek-chat');
   assert.equal(res2.routedFromFallback, true);
   assert.equal(res2.fallbackReasons.length, 2);
@@ -179,8 +179,8 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
       }),
     (err) => {
       assert.match(err.message, /所有可用线路均调用失败/);
-      assert.match(err.message, /gemini-4-hydrogen/);
-      assert.match(err.message, /gemini-3\.5-flash-lite/);
+      assert.match(err.message, /gemini-flash-lite-latest/);
+      assert.match(err.message, /gemini-3\.1-flash-lite/);
       assert.match(err.message, /deepseek-chat/);
       return true;
     }
@@ -188,11 +188,13 @@ test('callWithRouteFallback：主 429 降级轻量、双失败降级备用、全
   clearRouteCooldowns();
 });
 
-test('upgradeDeprecatedGeminiModel：平滑升级已下线 Gemini 2.5 模型且保留其他模型', () => {
-  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash', 'primary'), 'gemini-4-hydrogen');
-  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-pro', 'primary'), 'gemini-4-hydrogen');
-  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash', 'light'), 'gemini-3.5-flash-lite');
-  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash-lite', 'light'), 'gemini-3.5-flash-lite');
+test('upgradeDeprecatedGeminiModel：平滑升级已下线或拥堵 Gemini 模型且保留其他模型', () => {
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash', 'primary'), 'gemini-flash-lite-latest');
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-pro', 'primary'), 'gemini-flash-lite-latest');
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-4-hydrogen', 'primary'), 'gemini-flash-lite-latest');
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash', 'light'), 'gemini-3.1-flash-lite');
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-2.5-flash-lite', 'light'), 'gemini-3.1-flash-lite');
+  assert.equal(upgradeDeprecatedGeminiModel('gemini-3.5-flash-lite', 'light'), 'gemini-3.1-flash-lite');
   assert.equal(upgradeDeprecatedGeminiModel('deepseek-chat', 'primary'), 'deepseek-chat');
   assert.equal(upgradeDeprecatedGeminiModel('', 'light'), '');
 });
