@@ -18,6 +18,7 @@ import {
   clearRouteCooldowns,
   isReasoningModel,
   normalizeBaseUrl,
+  upgradeDeprecatedGeminiModel,
   type AiRoutingConfig,
   type RouteCandidate,
 } from './aiRouter';
@@ -29,6 +30,7 @@ export {
   PRIMARY_MODEL_PRESETS as MODEL_PRESETS,
   PROVIDER_PRESETS,
   clearRouteCooldowns,
+  upgradeDeprecatedGeminiModel,
 };
 
 const AI_STORAGE_KEY = 'upward_ai_store_v1';
@@ -124,8 +126,8 @@ export const DEFAULT_PERSONA = `你是一位聪明灵动、有幽默感又始终
 const DEFAULT_CONFIG: AiConfig = {
   apiKey: '',
   baseUrl: GEMINI_OPENAI_BASE_URL,
-  model: 'gemini-2.5-flash',
-  lightModel: 'gemini-2.5-flash-lite',
+  model: 'gemini-4-hydrogen',
+  lightModel: 'gemini-3.5-flash-lite',
   proactiveUseLightModel: true,
   autoFallback: true,
   fallbackEnabled: false,
@@ -213,6 +215,15 @@ export function loadAiStore(): AiStoreData {
             ? ''
             : DEFAULT_CONFIG.lightModel;
 
+      const isGeminiEndpoint = /generativelanguage\.googleapis\.com/i.test(normalizedBaseUrl);
+      const migratedModel = isGeminiEndpoint
+        ? upgradeDeprecatedGeminiModel(rawModel || DEFAULT_CONFIG.model, 'primary')
+        : rawModel || DEFAULT_CONFIG.model;
+      const migratedLightModel =
+        isGeminiEndpoint && resolvedLightModel
+          ? upgradeDeprecatedGeminiModel(resolvedLightModel, 'light')
+          : resolvedLightModel;
+
       // 自动平滑升级旧版默认人设（不覆盖用户自定义过的人设）
       const rawPersona = parsedCfg.persona || '';
       const isLegacyPersona =
@@ -240,8 +251,8 @@ export function loadAiStore(): AiStoreData {
         ...parsedCfg,
         apiKey: rawKey,
         baseUrl: normalizedBaseUrl,
-        model: rawModel || DEFAULT_CONFIG.model,
-        lightModel: resolvedLightModel,
+        model: migratedModel,
+        lightModel: migratedLightModel,
         fallbackBaseUrl: normalizeBaseUrl(
           parsedCfg.fallbackBaseUrl || DEFAULT_CONFIG.fallbackBaseUrl,
           DEEPSEEK_BASE_URL
@@ -779,7 +790,7 @@ export async function testAiConnection(
     };
   } else if (target === 'light') {
     if (!config.apiKey.trim()) throw new Error('请先填写主线路 API Key');
-    if (!config.lightModel.trim()) throw new Error('请先填写轻量模型 ID（如 gemini-2.5-flash-lite）');
+    if (!config.lightModel.trim()) throw new Error('请先填写轻量模型 ID（如 gemini-3.5-flash-lite）');
     candidate = {
       tier: 'light',
       label: `轻量模型 (${config.lightModel})`,

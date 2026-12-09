@@ -15,7 +15,7 @@
    - 支持 **番茄钟（15 / 25 / 45 / 60 分钟）** 与 **心流正计时** 模式。
    - 基于服务端时间戳 + SSE 实时同步；安卓独立离线模式下同样完整可用，中途提前结算也会按已专注分钟数发放正反馈。
 3. **AI 私人助理（BYOK · Gemini 优先 + 轻量省额 + 429 自动降级）**
-   - 默认接入 **Google Gemini（OpenAI 兼容接口）**（主力 `gemini-2.5-flash` + 轻量 `gemini-2.5-flash-lite`），同时内置 **DeepSeek / 智谱 GLM-4-Flash（免费）/ 豆包 / 通义千问 / Kimi / OpenRouter** 一键预设。
+   - 默认接入 **Google Gemini（OpenAI 兼容接口）**（主力 `gemini-4-hydrogen` + 轻量 `gemini-3.5-flash-lite`），同时内置 **DeepSeek / 智谱 GLM-4-Flash（免费）/ 豆包 / 通义千问 / Kimi / OpenRouter** 一键预设。
    - **场景分流省额度**：每日主动问候优先走轻量模型或备用线路，把主力 Gemini 免费额度留给真正需要高智商的聊天、复盘与工具规划。
    - **429 / 超时自动无感降级**：主模型触发限流（429）或网络超时时，自动依次切换到同账号轻量模型与备用服务商兜底线路，并在短时冷却后自动恢复。
    - **聪明贴心 × 偏心护短人设**：先听懂真实意图与潜台词、再给出有温度也有条理的回应，不凶不说教，支持自定义助理名、称呼与性格设定。
@@ -38,7 +38,7 @@
 
 1. 前往 [Google AI Studio](https://aistudio.google.com/apikey) 创建你的 Gemini API Key（也可使用 DeepSeek、智谱 GLM-4-Flash 免费版、豆包、通义千问或 Kimi）。
 2. 打开本应用，进入 **「AI 私人助理」→「设置」**。
-3. 在 **「1A. 主线路配置」** 点击 **Gemini** 预设（默认 Base URL 为 `https://generativelanguage.googleapis.com/v1beta/openai`，主模型 `gemini-2.5-flash`，轻量模型 `gemini-2.5-flash-lite`），填入主线路 API Key。
+3. 在 **「1A. 主线路配置」** 点击 **Gemini** 预设（默认 Base URL 为 `https://generativelanguage.googleapis.com/v1beta/openai`，主模型 `gemini-4-hydrogen`，轻量模型 `gemini-3.5-flash-lite`），填入主线路 API Key。
 4. （推荐）在 **「1B. 备用兜底线路」** 勾选启用，一键选择 **智谱免费 / DeepSeek / 豆包 / 千问** 等国内直连模型填入备用 Key——当 Gemini 触发 429 限流或网络波动时会自动无感接管。
 5. 点击 **「测试主线路」** 验证成功后，点击 **「保存助理设置并同步手环闹钟」** 即可使用。
 

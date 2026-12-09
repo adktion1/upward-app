@@ -19,8 +19,8 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     name: 'Gemini 官方 (OpenAI 兼容)',
     shortName: 'Gemini',
     baseUrl: GEMINI_OPENAI_BASE_URL,
-    defaultModel: 'gemini-2.5-flash',
-    defaultLightModel: 'gemini-2.5-flash-lite',
+    defaultModel: 'gemini-4-hydrogen',
+    defaultLightModel: 'gemini-3.5-flash-lite',
     hint: '需可访问 Google 网络；配额按模型独立计算，flash-lite 可承接主动问候与一级降级',
   },
   {
@@ -80,9 +80,9 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
 ];
 
 export const PRIMARY_MODEL_PRESETS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (gemini-2.5-flash · 推荐主力 · 聪明且支持工具)' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (gemini-2.5-pro · 深度规划推理)' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (gemini-2.5-flash-lite · 高额度轻量)' },
+  { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (gemini-4-hydrogen · 推荐主力 · 聪明且支持工具)' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite · 高额度轻量)' },
+  { id: 'gemini-flash-lite-latest', label: 'Gemini Flash-Lite Latest (gemini-flash-lite-latest · 官方自动最新)' },
   { id: 'deepseek-chat', label: 'DeepSeek-V3 (deepseek-chat · 国内直连)' },
   { id: 'deepseek-reasoner', label: 'DeepSeek-R1 (deepseek-reasoner · 深度推理)' },
   { id: 'glm-4-flash', label: '智谱 GLM-4-Flash (glm-4-flash · 免费)' },
@@ -135,6 +135,18 @@ export function normalizeBaseUrl(raw: string, fallbackDefault: string): string {
   }
   if (/^https:\/\/generativelanguage\.googleapis\.com\/v1beta$/i.test(clean)) {
     return GEMINI_OPENAI_BASE_URL;
+  }
+  return clean;
+}
+
+export function upgradeDeprecatedGeminiModel(model: string, role: 'primary' | 'light'): string {
+  const clean = (model || '').trim();
+  if (!clean) return '';
+  if (/^gemini-2\.5-flash-lite$/i.test(clean)) {
+    return 'gemini-3.5-flash-lite';
+  }
+  if (/^gemini-2\.5-(flash|pro)$/i.test(clean)) {
+    return role === 'light' ? 'gemini-3.5-flash-lite' : 'gemini-4-hydrogen';
   }
   return clean;
 }
@@ -389,8 +401,9 @@ export async function callWithRouteFallback(options: {
       };
     }
 
-    const errObj = (json?.error as Record<string, unknown> | undefined) || {};
-    const rawMsg = String(errObj.message || json?.message || `HTTP ${res.status}`);
+    const errContainer = (Array.isArray(json) ? json[0] : json) as Record<string, unknown> | undefined;
+    const errObj = (errContainer?.error as Record<string, unknown> | undefined) || {};
+    const rawMsg = String(errObj.message || errContainer?.message || `HTTP ${res.status}`);
     const classified = classifyHttpError(res.status, rawMsg, candidate.label);
 
     if (classified.cooldownMs > 0) {
